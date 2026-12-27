@@ -13,8 +13,7 @@ using namespace llvm;
 
 namespace Impl {
 
-class StructInfo {
- public:
+struct StructInfo {
 	bool fCandidate{true};
 	SmallBitVector fFields; // 1 - used; 0 - unused
 };

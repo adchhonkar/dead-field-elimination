@@ -15,7 +15,7 @@ include_directories(SYSTEM ${LLVM_INCLUDE_DIRS})
 separate_arguments(LLVM_DEFINITIONS_LIST NATIVE_COMMAND "${LLVM_DEFINITIONS}")
 add_definitions(${LLVM_DEFINITIONS_LIST})
 
-add_llvm_pass_plugin(PruneUnusedStructFields PruneUnusedStructFields.cpp)
+add_llvm_pass_plugin(PruneUnusedStructFields src/PruneUnusedStructFields.cpp)
 
 # LLVM's helper can drop the "lib" prefix; keep it so we get libPruneUnusedStructFields.so
 set_target_properties(PruneUnusedStructFields PROPERTIES PREFIX "lib")
@@ -25,7 +25,7 @@ enable_testing()
 find_package(GTest REQUIRED)
 find_package(Threads REQUIRED)
 
-add_executable(tPruneUnusedStructFields unittest/tPruneUnusedStructFields.cpp PruneUnusedStructFields.cpp)
-target_include_directories(tPruneUnusedStructFields PRIVATE ${CMAKE_SOURCE_DIR})
+add_executable(tPruneUnusedStructFields unittest/tPruneUnusedStructFields.cpp src/PruneUnusedStructFields.cpp)
+target_include_directories(tPruneUnusedStructFields PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tPruneUnusedStructFields PRIVATE LLVM GTest::GTest GTest::Main Threads::Threads)
 add_test(NAME tPruneUnusedStructFields COMMAND tPruneUnusedStructFields)
