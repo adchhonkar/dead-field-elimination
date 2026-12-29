@@ -1,15 +1,5 @@
 #include "PruneUnusedStructFields.h"
 
-#include "llvm/ADT/DenseMap.h"
-#include "llvm/ADT/SmallBitVector.h"
-#include "llvm/IR/InstIterator.h"
-#include "llvm/IR/Instructions.h"
-#include "llvm/IR/PassManager.h"
-#include "llvm/IR/Type.h"
-#include "llvm/Passes/PassBuilder.h"
-#include "llvm/Passes/PassPlugin.h"
-#include "llvm/Support/raw_ostream.h"
-
 using namespace llvm;
 
 namespace Impl {
@@ -50,8 +40,53 @@ void PruneUnusedStructFieldsImpl::getCandidate(Module& aModule) {
 	}
 }
 
+bool PruneUnusedStructFieldsImpl::isAllowedOrigin(Value* aPtr, StructType* aType) {
+	// alloca
+	if (auto* alloca = dyn_cast<AllocaInst>(aPtr)) {
+		return alloca->getAllocatedType() == aType;
+	}
+
+	// function argument
+	return isa<Argument>(aPtr);
+}
+
+void PruneUnusedStructFieldsImpl::checkUses(Value* aPtr, StructType* aType) {
+	for (User* user: aPtr->users()) {
+		if (auto* gep = dyn_cast<GetElementPtrInst>(user)) {
+			bool valid = gep->getPointerOperand() == aPtr && // aPtr is the base
+				gep->getSourceElementType() == aType && // same struct type
+				gep->getNumIndices() >= 2; // accesses a field, not p + 1
+			if (valid) {
+				continue;
+			}
+		} else if (auto* cmp = dyn_cast<ICmpInst>(user)) {
+			if (isa<ConstantPointerNull>(cmp->getOperand(0)) ||
+				isa<ConstantPointerNull>(cmp->getOperand(1))) {
+				continue;
+			}
+		}
+
+		// not in the allow list; unsafe to lower
+		// Struct type is guaranteed to be present in the map at this point
+		fStructTypes[aType].fCandidate = false;
+	}
+}
+
+void PruneUnusedStructFieldsImpl::processAlloca(AllocaInst* aExpr) {
+	auto* sType = dyn_cast<StructType>(aExpr->getAllocatedType());
+	if (!sType) {
+		return;
+	}
+
+	auto itr = fStructTypes.find(sType);
+	if (itr == fStructTypes.end()) {
+		return;
+	}
+
+	checkUses(aExpr, sType);
+}
+
 void PruneUnusedStructFieldsImpl::processGEP(GetElementPtrInst* aExpr) {
-	// errs() << *aExpr << "\n";
 	auto* type = aExpr->getSourceElementType();
 	if (auto* sType = dyn_cast<StructType>(type)) {
 		auto itr = fStructTypes.find(sType);
@@ -60,7 +95,6 @@ void PruneUnusedStructFieldsImpl::processGEP(GetElementPtrInst* aExpr) {
 		}
 
 		StructInfo& info = itr->second;
-		errs() << *sType << "\n";
 		if (aExpr->getNumIndices() >= 2) {
 			auto* idx = dyn_cast<ConstantInt>(aExpr->getOperand(2));
 			if (!idx) {
@@ -68,9 +102,12 @@ void PruneUnusedStructFieldsImpl::processGEP(GetElementPtrInst* aExpr) {
 				return;
 			}
 
-			unsigned int idxValue = idx->getZExtValue();
-			errs() << "field: " << idxValue << "\n";
+			if (!isAllowedOrigin(aExpr->getOperand(0), sType)) {
+				info.fCandidate = false;
+				return;
+			}
 
+			unsigned int idxValue = idx->getZExtValue();
 			for (User *user: aExpr->users()) {
 				auto* si = dyn_cast<StoreInst>(user);
 				// The field can be marked unused, and is safe to lower if:
@@ -81,7 +118,7 @@ void PruneUnusedStructFieldsImpl::processGEP(GetElementPtrInst* aExpr) {
 				// - the instruction is non-volatile
 				bool isSafe = si && si->getPointerOperand() == aExpr && !si->isVolatile();
 				if (!isSafe) {
-					errs() << "used\n";
+					// used struct field
 					info.fFields.set(idxValue);
 				}
 			}
@@ -89,18 +126,20 @@ void PruneUnusedStructFieldsImpl::processGEP(GetElementPtrInst* aExpr) {
 			// case: pointer arithmetic on whole struct type (p + 1)
 			info.fCandidate = false;
 		}
+
+		checkUses(aExpr->getPointerOperand(), sType);
 	}
 }
 
 void PruneUnusedStructFieldsImpl::analyzeFcn(Module& aModule) {
 	for (Function &fcn: aModule) {
-		errs() << "function: " << fcn.getName() << "\n";
 		for (Instruction &inst: instructions(fcn)) {
-			if (auto* gep = dyn_cast<GetElementPtrInst>(&inst)) {
+			if (auto* alloca = dyn_cast<AllocaInst>(&inst)) {
+				processAlloca(alloca);
+			} else if (auto* gep = dyn_cast<GetElementPtrInst>(&inst)) {
 				processGEP(gep);
 			}
 		}
-		errs() << "\n";
 	}
 }
 	

@@ -2,6 +2,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/SmallBitVector.h"
+#include "llvm/IR/InstIterator.h"
 #include "llvm/IR/Instructions.h"
 #include "llvm/IR/PassManager.h"
 #include "llvm/IR/Type.h"
@@ -32,6 +33,9 @@ public:
 private:
 	void markStructUnsafe(Type* aType);
 	void getCandidate(Module& aModule);
+	bool isAllowedOrigin(Value* aPtr, StructType* aType);
+	void checkUses(Value* aPtr, StructType* aType);
+	void processAlloca(AllocaInst* aExpr);
 	void processGEP(GetElementPtrInst* aExpr);
 	void analyzeFcn(Module& aModule);
 
