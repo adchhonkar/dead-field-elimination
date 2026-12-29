@@ -118,3 +118,132 @@ define void @set_unused(ptr %p) {
 	Impl::StructInfo info = makeStructInfo(true, {false, false, false});
 	testTransform(input, info);
 }
+
+// A local struct whose fields are only accessed through GEPs is a candidate.
+TEST(PruneUnusedStructFields, LocalStruct) {
+	std::string input = R"(
+%struct.Point = type { i32, i32, i32 }
+define i32 @local() {
+  %p = alloca %struct.Point
+  %f = getelementptr inbounds %struct.Point, ptr %p, i32 0, i32 1
+  %v = load i32, ptr %f
+  ret i32 %v
+}
+)";
+
+	Impl::StructInfo info = makeStructInfo(true, {false, true, false});
+	testTransform(input, info);
+}
+
+// Comparing the struct pointer with null does not depend on the layout.
+TEST(PruneUnusedStructFields, NullComparison) {
+	std::string input = R"(
+%struct.Point = type { i32, i32, i32 }
+define i1 @is_null(ptr %p) {
+  %f = getelementptr inbounds %struct.Point, ptr %p, i32 0, i32 1
+  store i32 7, ptr %f
+  %c = icmp eq ptr %p, null
+  ret i1 %c
+}
+)";
+
+	Impl::StructInfo info = makeStructInfo(true, {false, false, false});
+	testTransform(input, info);
+}
+
+// Comparing two struct pointers is not in the allowlist.
+TEST(PruneUnusedStructFields, PointerComparison) {
+	std::string input = R"(
+%struct.Point = type { i32, i32, i32 }
+define i1 @same(ptr %p, ptr %q) {
+  %f = getelementptr inbounds %struct.Point, ptr %p, i32 0, i32 1
+  store i32 7, ptr %f
+  %c = icmp eq ptr %p, %q
+  ret i1 %c
+}
+)";
+
+	Impl::StructInfo info = makeStructInfo(false, {false, false, false});
+	testTransform(input, info);
+}
+
+// Field 2 is read by byte offset, so the access depends on the old layout.
+TEST(PruneUnusedStructFields, ByteOffsetGEP) {
+	std::string input = R"(
+%struct.Point = type { i32, i32, i32 }
+define i32 @read_bytes() {
+  %p = alloca %struct.Point
+  %f = getelementptr inbounds i8, ptr %p, i64 8
+  %v = load i32, ptr %f
+  ret i32 %v
+}
+)";
+
+	Impl::StructInfo info = makeStructInfo(false, {false, false, false});
+	testTransform(input, info);
+}
+
+// The struct pointer is passed to a function we cannot see.
+TEST(PruneUnusedStructFields, PassedToExternalFunction) {
+	std::string input = R"(
+%struct.Point = type { i32, i32, i32 }
+declare void @external(ptr)
+define void @escape() {
+  %p = alloca %struct.Point
+  call void @external(ptr %p)
+  ret void
+}
+)";
+
+	Impl::StructInfo info = makeStructInfo(false, {false, false, false});
+	testTransform(input, info);
+}
+
+// The remaining tests access a field through a base pointer whose origin is not
+// allowed. The pass gives up on the struct before looking at the field.
+
+TEST(PruneUnusedStructFields, BaseLoadedFromMemory) {
+	std::string input = R"(
+%struct.Point = type { i32, i32, i32 }
+define i32 @read_loaded(ptr %pp) {
+  %p = load ptr, ptr %pp
+  %f = getelementptr inbounds %struct.Point, ptr %p, i32 0, i32 1
+  %v = load i32, ptr %f
+  ret i32 %v
+}
+)";
+
+	Impl::StructInfo info = makeStructInfo(false, {false, false, false});
+	testTransform(input, info);
+}
+
+TEST(PruneUnusedStructFields, BaseReturnedByCall) {
+	std::string input = R"(
+%struct.Point = type { i32, i32, i32 }
+declare ptr @get_point()
+define i32 @read_returned() {
+  %p = call ptr @get_point()
+  %f = getelementptr inbounds %struct.Point, ptr %p, i32 0, i32 1
+  %v = load i32, ptr %f
+  ret i32 %v
+}
+)";
+
+	Impl::StructInfo info = makeStructInfo(false, {false, false, false});
+	testTransform(input, info);
+}
+
+TEST(PruneUnusedStructFields, BaseIsAllocaOfOtherType) {
+	std::string input = R"(
+%struct.Point = type { i32, i32, i32 }
+define i32 @read_buffer() {
+  %p = alloca [12 x i8]
+  %f = getelementptr inbounds %struct.Point, ptr %p, i32 0, i32 1
+  %v = load i32, ptr %f
+  ret i32 %v
+}
+)";
+
+	Impl::StructInfo info = makeStructInfo(false, {false, false, false});
+	testTransform(input, info);
+}
